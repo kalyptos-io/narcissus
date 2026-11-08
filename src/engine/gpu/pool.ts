@@ -45,6 +45,8 @@ interface Entry {
 	next: Entry | null;
 	/** null once uploaded */
 	page: DecodedPage | null;
+	/** a pinned page's own, which a new device takes again; null for the world's */
+	kept: DecodedPage | null;
 	/** cluster c of the page sits in slots[c] */
 	slots: number[];
 	active: number[];
@@ -120,24 +122,24 @@ export class Pool {
 	#newest: Entry | null = null;
 	#queue = new Set<number>();
 	/** 1 per cluster slot in use */
-	#taken: Uint8Array;
-	#free: number;
+	#taken!: Uint8Array;
+	#free!: number;
 	// slots below this are occupied
 	#firstFree = 0;
-	#tables: number[];
+	#tables!: number[];
 	#origin: [number, number, number] = [0, 0, 0];
 	// mirrors of pages and clusters, flushed once a draw: a write per change floods the gpu process
-	#table: Uint32Array<ArrayBuffer>;
-	#tableFloats: Float32Array;
+	#table!: Uint32Array<ArrayBuffer>;
+	#tableFloats!: Float32Array;
 	#tableDirty = new Dirty();
-	#clusterWords: Uint32Array<ArrayBuffer>;
-	#clusterFloats: Float32Array;
+	#clusterWords!: Uint32Array<ArrayBuffer>;
+	#clusterFloats!: Float32Array;
 	#clusterDirty = new Dirty();
-	#list: Uint32Array<ArrayBuffer>;
+	#list!: Uint32Array<ArrayBuffer>;
 	#drawn: Entry[] = [];
 	/** per slot: 1 when a mask hides every splat, else the masks that may act on some */
-	#hidden: Uint8Array;
-	#masked: (readonly number[])[];
+	#hidden!: Uint8Array;
+	#masked!: (readonly number[])[];
 	#maskedChanged = false;
 	/** a mask's opacity or tint changed alone: its record to write at the next draw */
 	#effectsChanged = false;
@@ -153,18 +155,7 @@ export class Pool {
 		this.tables = new Tables(this.extension);
 		this.clips = new Clips(this.extension);
 		this.#device = device;
-		const slots = this.slots;
-		this.#allocate();
-		this.#taken = new Uint8Array(slots);
-		this.#free = slots;
-		this.#tables = Array.from({ length: slots }, (_, k) => slots - 1 - k);
-		this.#table = new Uint32Array(slots * PAGE_WORDS);
-		this.#tableFloats = new Float32Array(this.#table.buffer);
-		this.#clusterWords = new Uint32Array(slots * CLUSTER_WORDS);
-		this.#clusterFloats = new Float32Array(this.#clusterWords.buffer);
-		this.#list = new Uint32Array(slots);
-		this.#hidden = new Uint8Array(slots);
-		this.#masked = new Array<readonly number[]>(slots).fill(NONE);
+		this.#reset();
 	}
 
 	/** clusters the pool can hold */
@@ -215,6 +206,7 @@ export class Pool {
 			previous: null,
 			next: null,
 			page,
+			kept: layer ? page : null,
 			slots: this.#take(need),
 			active: [],
 			mask: 0,
@@ -275,6 +267,7 @@ export class Pool {
 		if (!entry) return;
 		entry.base = [base[0], base[1], base[2]];
 		entry.turn = [turn[0], turn[1]];
+		if (boxes && entry.kept) entry.kept = { ...entry.kept, clusters: boxes };
 		if (entry.page) {
 			if (boxes) entry.page = { ...entry.page, clusters: boxes };
 			return;
@@ -298,6 +291,7 @@ export class Pool {
 	setAttributes(id: number, attributes: PageAttribute[]): void {
 		const entry = this.#entries.get(id);
 		if (!entry) return;
+		if (entry.kept) entry.kept = { ...entry.kept, attributes };
 		if (entry.page) {
 			entry.page = { ...entry.page, attributes };
 			return;
@@ -446,9 +440,70 @@ export class Pool {
 		for (let s = before; s < slots; s++) this.#masked.push(NONE);
 	}
 
+	/**
+	 * the pool on device at capacity splats, as after a lost device: the world's pages go, the pinned
+	 * queue again from the pages they keep, and each owner writes its words into the extension again
+	 */
+	restore(device: GPUDevice, capacity: number): void {
+		this.clear();
+		const pinned = [...this.#entries.values()];
+		for (const b of this.#buffers()) b.destroy();
+		this.#device = device;
+		this.extension.restore(device);
+		this.capacity = capacity;
+		this.#reset();
+		this.#entries.clear();
+		this.#queue.clear();
+		this.#oldest = this.#newest = null;
+		this.#drawn = [];
+		this.listed = 0;
+		for (const old of pinned) {
+			if (old.directory !== ATTRIBUTE_NONE) this.extension.free(old.directory);
+			const entry: Entry = {
+				...old,
+				previous: null,
+				next: null,
+				page: old.kept,
+				slots: this.#take(old.slots.length),
+				active: [],
+				mask: 0,
+				table: this.#tables.pop()!,
+				factors: 0,
+				directory: ATTRIBUTE_NONE
+			};
+			this.#entries.set(entry.id, entry);
+			this.#touch(entry);
+			this.#queue.add(entry.id);
+		}
+		this.attributes.rewrite();
+		this.tables.rewrite();
+		this.clips.rewrite();
+		// the masks' records go up with the lists
+		this.#maskedChanged = true;
+	}
+
 	destroy(): void {
 		for (const b of this.#buffers()) b.destroy();
 		this.extension.destroy();
+	}
+
+	/** buffers, slots and mirrors for the capacity, every slot free */
+	#reset(): void {
+		const slots = this.slots;
+		this.#allocate();
+		this.#taken = new Uint8Array(slots);
+		this.#free = slots;
+		this.#firstFree = 0;
+		this.#tables = Array.from({ length: slots }, (_, k) => slots - 1 - k);
+		this.#table = new Uint32Array(slots * PAGE_WORDS);
+		this.#tableFloats = new Float32Array(this.#table.buffer);
+		this.#tableDirty.clear();
+		this.#clusterWords = new Uint32Array(slots * CLUSTER_WORDS);
+		this.#clusterFloats = new Float32Array(this.#clusterWords.buffer);
+		this.#clusterDirty.clear();
+		this.#list = new Uint32Array(slots);
+		this.#hidden = new Uint8Array(slots);
+		this.#masked = new Array<readonly number[]>(slots).fill(NONE);
 	}
 
 	#buffers(): GPUBuffer[] {

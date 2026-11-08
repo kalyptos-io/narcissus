@@ -104,6 +104,14 @@ export class Extension {
 		this.#writes = [];
 	}
 
+	/** a buffer on device for the blocks as they stand, their words gone: each owner writes its own again */
+	restore(device: GPUDevice): void {
+		this.#buffer.destroy();
+		this.#device = device;
+		this.#buffer = this.#make(Math.max(1, this.#top));
+		this.#writes = [];
+	}
+
 	destroy(): void {
 		this.#buffer.destroy();
 	}

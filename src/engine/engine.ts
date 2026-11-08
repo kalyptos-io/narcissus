@@ -121,7 +121,10 @@ export interface Engine {
 	/** resolves once nothing loads and the cut is drawn without fades */
 	idle(): Promise<void>;
 	use(plugin: Plugin): () => void;
-	/** device loss, with its reason; the engine is then dead */
+	/**
+	 * a device loss the engine could not recover from, with its reason; the engine is then dead. it
+	 * recovers from others by itself, on a new device at the same camera, its world streaming again
+	 */
 	onLost(fn: (reason: string) => void): () => void;
 	/** fn(progress) each time the planned or missing splats, or whether pages load, change */
 	onProgress(fn: (progress: Progress) => void): () => void;
@@ -154,7 +157,6 @@ export async function createEngine(
 		gpu.device.destroy();
 		throw new NoWebGpu();
 	}
-	context.configure({ device: gpu.device, format: gpu.format, alphaMode: 'opaque' });
 	// persisted storage keeps the page cache out of the browser's eviction; best effort
 	if ((options.cache ?? 'opfs') === 'opfs') void navigator.storage?.persist().catch(() => false);
 	// only benches draw the synthetic world, so its generator stays out of the viewer's bundle
@@ -202,6 +204,11 @@ const WARM_MS = 400;
 const REOPEN_MS = 5000;
 /** animated frames the timing medians cover */
 const SAMPLES = 60;
+/** device losses within LOSS_MS of each other that end the engine */
+const LOSSES = 3;
+const LOSS_MS = 60_000;
+/** ms before each try at a new device after a loss */
+const RETRY_MS = [0, 500, 1000, 2000, 4000, 8000];
 const DESTROYED = 'The viewer was closed.';
 const NO_ROOM = 'The layers hold more splats than this device can.';
 const SUPERSEDED = 'Another world was opened.';
@@ -222,6 +229,13 @@ export function capacities(
 		pool: fit(POOL_SHARE, GEOMETRY_WORDS * 4),
 		frame: fit(FRAME_SHARE, PROJECTED_WORDS * 4)
 	};
+}
+
+/** the most budget one frame can project within limits */
+function mostBudget(
+	limits: Pick<GPUSupportedLimits, 'maxStorageBufferBindingSize' | 'maxBufferSize'>
+): number {
+	return Math.floor(capacities(Infinity, limits).frame / FRAME_SHARE);
 }
 
 /** pool splats for budget, pinned and extra to pin, within one buffer; null when the extra cannot fit */
@@ -378,6 +392,14 @@ class GpuEngine implements Engine {
 	#starting = false;
 	#destroyed = false;
 	#lost = false;
+	/** between a device loss and the engine on a new device */
+	#recovering = false;
+	/** resolves once the device is lost */
+	#gone!: Promise<void>;
+	/** counts rebuilds, so a frame of the buffers before settles nothing */
+	#epoch = 0;
+	/** performance.now() of the recent device losses */
+	#losses: number[] = [];
 
 	constructor(
 		canvas: HTMLCanvasElement,
@@ -407,14 +429,7 @@ class GpuEngine implements Engine {
 		);
 		this.#renderer = new Renderer(gpu, context, this.#pool, frame);
 		this.#frameCapacity = frame;
-		void gpu.device.lost.then((info) => {
-			if (this.#destroyed) return;
-			this.#lost = true;
-			cancelAnimationFrame(this.#raf);
-			const reason = info.message || info.reason;
-			this.#close(reason);
-			for (const fn of this.#lostListeners) fn(reason);
-		});
+		this.#watch(gpu);
 	}
 
 	async open(
@@ -690,7 +705,7 @@ class GpuEngine implements Engine {
 	}
 
 	requestFrame(): void {
-		if (this.#dead || this.#options.manual || this.#raf) return;
+		if (this.#dead || this.#recovering || this.#options.manual || this.#raf) return;
 		this.#raf = requestAnimationFrame(this.#tick);
 	}
 
@@ -735,13 +750,98 @@ class GpuEngine implements Engine {
 	/** the frame rate controller for the settings, its budgets within what one frame can project here */
 	#control(): Quality {
 		const { budget, budgetRange = [budget, budget] } = this.#settings;
-		const most = Math.floor(capacities(Infinity, this.#gpu.device.limits).frame / FRAME_SHARE);
+		const most = mostBudget(this.#gpu.device.limits);
 		const fit = (splats: number) => Math.max(1, Math.min(splats, most));
 		return new Quality(fit(budget), [fit(budgetRange[0]), fit(budgetRange[1])]);
 	}
 
+	/** a loss of gpu's device while the engine draws on it starts a recovery */
+	#watch(gpu: Gpu): void {
+		this.#gone = gpu.device.lost.then((info) => {
+			if (this.#destroyed || gpu !== this.#gpu) return;
+			void this.#recover(info.message || info.reason);
+		});
+	}
+
+	/**
+	 * the engine on a new device as it stood, its budget capped at the one lost, halved when the
+	 * last loss was recent; LOSSES within LOSS_MS, or no device after the retries, end it
+	 */
+	async #recover(reason: string): Promise<void> {
+		if (this.#recovering) return;
+		this.#recovering = true;
+		cancelAnimationFrame(this.#raf);
+		this.#raf = 0;
+		// picks wait for a frame of the new device
+		this.#rendered = null;
+		const now = performance.now();
+		const recent = this.#losses.filter((at) => now - at < LOSS_MS);
+		this.#losses = [...recent, now];
+		if (this.#losses.length >= LOSSES) return this.#lose(reason);
+		this.#quality.cap(recent.length ? this.#budget / 2 : this.#budget);
+		// chrome gives a site no adapter after its second loss until a reload or a while later
+		for (const wait of RETRY_MS) {
+			await new Promise((resolve) => setTimeout(resolve, wait));
+			if (this.#destroyed) return;
+			const gpu = await requestGpu().catch(() => null);
+			if (this.#destroyed) return gpu?.device.destroy();
+			if (!gpu) continue;
+			if (this.#rebuild(gpu)) return;
+			gpu.device.destroy();
+			break;
+		}
+		this.#lose(reason);
+	}
+
+	/** no frame comes again */
+	#lose(reason: string): void {
+		this.#recovering = false;
+		this.#lost = true;
+		this.#close(reason);
+		for (const fn of this.#lostListeners) fn(reason);
+	}
+
+	/**
+	 * every gpu object again on gpu, the world's pages to stream again and the layers', masks',
+	 * clips' and plugins' as they stood; false when the layers do not fit its limits
+	 */
+	#rebuild(gpu: Gpu): boolean {
+		const limits = gpu.device.limits;
+		this.#quality.cap(mostBudget(limits));
+		const room = poolRoom(this.#budget, this.#layers.pinned, 0, limits) ?? 0;
+		if (room < this.#layers.pinned) return false;
+		const { frame } = capacities(this.#budget, limits);
+		if (gpu !== this.#gpu) {
+			this.#gpu = gpu;
+			this.#watch(gpu);
+		}
+		this.#feed?.destroy();
+		this.#pool.restore(gpu.device, room);
+		this.#renderer.restore(gpu, frame);
+		this.#frameCapacity = frame;
+		this.#epoch++;
+		this.#inFlight = 0;
+		this.#behind = false;
+		this.#rendered = null;
+		this.#plan = null;
+		this.#planner = new Planner();
+		this.#fader = new Fader();
+		this.#drawn = [];
+		this.#drawnIds = new Set();
+		const tree = this.#tree;
+		const loader = this.#loader;
+		this.#feed = tree && loader ? this.#feedFor(tree, loader) : null;
+		this.#graphics.reshape();
+		this.#dirty = this.#redraw = this.#layered = true;
+		this.#recovering = false;
+		this.requestFrame();
+		return true;
+	}
+
 	/** buffers for the budget, the pinned and extra to pin, and a plan; false when the extra cannot fit */
 	#rebudget(extra = 0): boolean {
+		// the rebuild sizes the buffers on the new device
+		if (this.#recovering) return true;
 		const limits = this.#gpu.device.limits;
 		const room = poolRoom(this.#budget, this.#layers.pinned, extra, limits);
 		if (room === null) return false;
@@ -754,11 +854,26 @@ class GpuEngine implements Engine {
 
 	/** a larger pool with its pages in place, and frame buffers over it */
 	#grow(capacity: number, frame: number): void {
+		const device = this.#gpu.device;
+		const held = Math.min(
+			(this.#pool.capacity - this.#layers.pinned) / POOL_SHARE,
+			this.#frameCapacity / FRAME_SHARE
+		);
+		device.pushErrorScope('out-of-memory');
 		this.#pool.grow(capacity);
 		this.#renderer.grow(frame);
 		this.#frameCapacity = frame;
 		// the last frame's cull went with its work buffer
 		this.#rendered = null;
+		void device
+			.popErrorScope()
+			.catch(() => null)
+			.then((error) => {
+				if (!error || this.#dead || device !== this.#gpu.device) return;
+				// the pages went with the buffers that failed, so all starts again within what was held
+				this.#quality.cap(held);
+				if (!this.#rebuild(this.#gpu)) this.#lose(error.message);
+			});
 	}
 
 	#feedFor(tree: Tree, loader: Loader): Feed {
@@ -830,7 +945,7 @@ class GpuEngine implements Engine {
 
 	#tick = (now: number): void => {
 		this.#raf = 0;
-		if (this.#dead) return;
+		if (this.#dead || this.#recovering) return;
 		if (this.#inFlight >= IN_FLIGHT) {
 			this.#behind = true;
 			return;
@@ -839,7 +954,9 @@ class GpuEngine implements Engine {
 		for (const fn of this.#frameListeners) fn(now);
 		this.#starting = false;
 		this.#inFlight++;
+		const epoch = this.#epoch;
 		void this.#frame(true).done.finally(() => {
+			if (epoch !== this.#epoch) return;
 			this.#inFlight--;
 			if (!this.#behind) return;
 			this.#behind = false;
@@ -930,7 +1047,13 @@ class GpuEngine implements Engine {
 		const capsules = this.#graphics.capsules(width / Math.max(1, this.#css[0]));
 		if (capsules) this.#renderer.overlay(capsules, origin);
 		const heights = this.#measures.splice(0).map((measuring) => this.#measure(measuring, origin));
-		const done = this.#renderer.render(frame, this.#planes, this.#options.sky, heights);
+		// a lost device need not finish its work, and may reject it
+		const gone = this.#gone;
+		const done = Promise.race([
+			this.#renderer.render(frame, this.#planes, this.#options.sky, heights).catch(() => gone),
+			gone
+		]);
+		const epoch = this.#epoch;
 		// the canvas holds the frame until the next getCurrentTexture, and toBlob reads it now
 		for (const { type, quality, resolve, reject } of this.#captures.splice(0)) {
 			const answer = (blob: Blob | null) => (blob ? resolve(blob) : reject(new Error(NO_IMAGE)));
@@ -950,7 +1073,14 @@ class GpuEngine implements Engine {
 			(!plan || (plan.load.length === 0 && plan.idx.length === 0));
 		if (quiet && this.#idlers.length) {
 			const idlers = this.#idlers.splice(0);
-			void done.then(() => idlers.forEach((resolve) => resolve()));
+			void done.then(() => {
+				// a frame the rebuild cut short leaves them to the frames after it
+				if (epoch === this.#epoch && !this.#recovering) idlers.forEach((resolve) => resolve());
+				else {
+					this.#idlers.push(...idlers);
+					this.requestFrame();
+				}
+			});
 		}
 		if (animated) this.#sample(now, cpuMs, moved);
 		this.#report();
@@ -1101,8 +1231,11 @@ class GpuEngine implements Engine {
 		push(this.#cpuMs, cpuMs);
 		this.#lastFrame = now;
 		const budget = quality.budget;
+		const work = this.#gpu.timestamps ? Math.max(gpuMs, cpuMs) : NaN;
+		const plan = this.#plan;
+		const loaded = plan ? plan.planned - plan.missing : 0;
 		// only moving frames adapt, so a still view stays sharp
-		if (quality.sample(interval, now, consecutive && moved, this.#plan?.planned ?? 0)) {
+		if (quality.sample(interval, now, consecutive && moved, loaded, work)) {
 			this.#fit();
 			if (quality.budget !== budget) this.#rebudget();
 		}

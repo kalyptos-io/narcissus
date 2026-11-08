@@ -1,11 +1,17 @@
 // <narcissus-viewer>: a world in a page with one tag; importing this module defines it
 
 import { Controls, defaultView, opening, parsePose } from '../controls/index.ts';
-import { createEngine, type Engine, type Settings, type World } from '../engine/index.ts';
+import {
+	createEngine,
+	MIN_BUDGET,
+	type Engine,
+	type Settings,
+	type World
+} from '../engine/index.ts';
 
 const VIEW_DISTANCE = 4000;
 const BUDGET = 4_000_000;
-const BUDGET_RANGE = [2_000_000, 6_000_000] as const;
+const BUDGET_RANGE = [MIN_BUDGET, 16_000_000] as const;
 const PHONE_BUDGET = 2_000_000;
 const SKY = [0.62, 0.72, 0.8] as const;
 
@@ -165,7 +171,9 @@ export class NarcissusViewer extends HTMLElement {
 				// until the first world opens
 				pose: { e: 0, n: 0, h: 0, ...defaultView }
 			});
-			engine.onLost((why) => this.#fail(`The graphics device stopped (${why}).`));
+			engine.onLost((why) =>
+				this.#fail(`The graphics device stopped (${why}). Reload the page to try again.`)
+			);
 			this.#resized.observe(this);
 			this.#fit();
 			this.dispatchEvent(new Event('start'));

@@ -10,6 +10,8 @@ export class Tables {
 	#entries: number[] = [];
 	#free: number[] = [];
 	#directory: Block | null = null;
+	/** each live table's words as written, by its first extension word */
+	#words = new Map<number, Uint32Array>();
 
 	constructor(extension: Extension) {
 		this.#extension = extension;
@@ -33,6 +35,8 @@ export class Tables {
 		const first = words ? extension.alloc(words) : 0;
 		const id = this.#free.pop() ?? this.count;
 		this.#set(id, first, words);
+		const kept = new Uint32Array(words);
+		if (words) this.#words.set(first, kept);
 		let live = true;
 		return {
 			id,
@@ -43,16 +47,26 @@ export class Tables {
 						`A write of ${values.length} words at ${at} is past the table's ${words}.`
 					);
 				}
+				kept.set(values, at);
 				extension.write(first + at, values.slice());
 			},
 			destroy: () => {
 				if (!live) return;
 				live = false;
-				if (words) extension.free(first);
+				if (words) {
+					extension.free(first);
+					this.#words.delete(first);
+				}
 				this.#set(id, 0, 0);
 				this.#free.push(id);
 			}
 		};
+	}
+
+	/** the directory and every table's words into the extension again */
+	rewrite(): void {
+		if (this.#directory) this.#extension.write(this.#directory.at, Uint32Array.from(this.#entries));
+		for (const [first, words] of this.#words) this.#extension.write(first, words.slice());
 	}
 
 	#set(id: number, first: number, words: number): void {

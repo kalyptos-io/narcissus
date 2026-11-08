@@ -68,20 +68,20 @@ export interface HeightsRequest {
 }
 
 export class Renderer {
-	#device: GPUDevice;
+	#device!: GPUDevice;
 	#context: GPUCanvasContext;
-	#format: GPUTextureFormat;
+	#format!: GPUTextureFormat;
 	#pool: Pool;
-	#buffers: FrameBuffers;
-	#cull: Cull;
-	#project: Project;
-	#sort: Sort;
-	#raster: Raster;
+	#buffers!: FrameBuffers;
+	#cull!: Cull;
+	#project!: Project;
+	#sort!: Sort;
+	#raster!: Raster;
 	#present: Fullscreen | undefined;
-	#heights: Heights;
-	#pick: Pick;
-	#overlay: Overlay;
-	#timing: Timing;
+	#heights!: Heights;
+	#pick!: Pick;
+	#overlay!: Overlay;
+	#timing!: Timing;
 	#uniforms = new Float32Array(FRAME_UNIFORM_BYTES / 4);
 	#uniformWords = new Uint32Array(this.#uniforms.buffer);
 	#viewProj = new Float32Array(16);
@@ -94,7 +94,7 @@ export class Renderer {
 	#views = new WeakMap<GPUTexture, GPUTextureView>();
 	#width: number;
 	#height: number;
-	#count: GPUBuffer;
+	#count!: GPUBuffer;
 	#counting = false;
 	#drawn = 0;
 	#visible = 0;
@@ -109,11 +109,30 @@ export class Renderer {
 	 * size the engine sets
 	 */
 	constructor(gpu: Gpu, context: GPUCanvasContext, pool: Pool, capacity: number) {
-		const { device } = gpu;
-		this.#device = device;
 		this.#context = context;
-		this.#format = gpu.format;
 		this.#pool = pool;
+		this.#width = Math.max(1, context.canvas.width);
+		this.#height = Math.max(1, context.canvas.height);
+		this.#build(gpu, capacity);
+	}
+
+	/** every gpu object again on gpu's device, over the pool as it now stands; hooks and posts stay */
+	restore(gpu: Gpu, capacity: number): void {
+		this.#free();
+		this.#build(gpu, capacity);
+		for (const entry of this.#posts) {
+			entry.pass.destroy();
+			entry.pass = entry.post.setup(this.#device, this.#format);
+		}
+		this.#hooks();
+	}
+
+	#build(gpu: Gpu, capacity: number): void {
+		const { device } = gpu;
+		const pool = this.#pool;
+		this.#device = device;
+		this.#format = gpu.format;
+		this.#context.configure({ device, format: gpu.format, alphaMode: 'opaque' });
 		this.#buffers = frameBuffers(device, capacity, pool.slots);
 		this.#cull = new Cull(device, pool, this.#buffers);
 		this.#project = new Project(device, pool, this.#buffers);
@@ -128,8 +147,8 @@ export class Renderer {
 			size: (WORK.projected + 1) * 4,
 			usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
 		});
-		this.#width = Math.max(1, context.canvas.width);
-		this.#height = Math.max(1, context.canvas.height);
+		// a count still mapping settles on the buffer it maps
+		this.#counting = false;
 	}
 
 	shade(hook: Shade): () => void {
@@ -288,7 +307,12 @@ export class Renderer {
 	destroy(): void {
 		for (const { pass } of this.#posts.splice(0)) pass.destroy();
 		for (const { streams } of this.#shades.splice(0)) this.#release(streams);
+		this.#free();
+	}
+
+	#free(): void {
 		this.#dropTargets();
+		this.#present = undefined;
 		this.#buffers.destroy();
 		this.#sort.destroy();
 		this.#raster.destroy();

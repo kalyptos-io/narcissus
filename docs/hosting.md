@@ -62,14 +62,14 @@ For a URL, it also checks that a range from another origin gets `206` and a CORS
 
 With a bundler, `import '@kalyptos/narcissus/element'` defines the element, in the browser only.
 
-| attribute       | value                                                                                                    | default                                                                              |
-| --------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `src`           | the URL of a `world.json`                                                                                |                                                                                      |
-| `budget`        | the splats one frame can draw; when set, it stays fixed                                                  | 4,000,000, adapting from 2,000,000 to 6,000,000 to hold 30 FPS; 2,000,000 on a phone |
-| `view-distance` | metres                                                                                                   | 4000                                                                                 |
-| `camera`        | `E,N,H,yaw,pitch,distance`, read when a world opens; `E,N,,yaw,pitch,distance` looks at the ground there | the ground near the middle of the world, at yaw 0, pitch -35 and distance 300        |
-| `sky`           | `r,g,b`, each 0 to 1, read when the element starts                                                       | `0.62,0.72,0.8`, a pale blue                                                         |
-| `aria-label`    | the name of the canvas                                                                                   |                                                                                      |
+| attribute       | value                                                                                                    | default                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `src`           | the URL of a `world.json`                                                                                |                                                                                           |
+| `budget`        | the splats one frame can draw; when set, it stays fixed                                                  | 4,000,000, adapting from 500,000 to 16,000,000 to hold about 60 FPS; 2,000,000 on a phone |
+| `view-distance` | metres                                                                                                   | 4000                                                                                      |
+| `camera`        | `E,N,H,yaw,pitch,distance`, read when a world opens; `E,N,,yaw,pitch,distance` looks at the ground there | the ground near the middle of the world, at yaw 0, pitch -35 and distance 300             |
+| `sky`           | `r,g,b`, each 0 to 1, read when the element starts                                                       | `0.62,0.72,0.8`, a pale blue                                                              |
+| `aria-label`    | the name of the canvas                                                                                   |                                                                                           |
 
 The viewer needs WebGPU. After an error, the element shows its own content in place of the canvas, or the error message when it has none. [embedding.md](embedding.md) covers its events and API.
 

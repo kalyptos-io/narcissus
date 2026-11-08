@@ -50,6 +50,11 @@ export class AttributeRegistry {
 	 */
 	open(declared: Readonly<Record<string, Attribute>>): void {
 		this.#declared = declared;
+		this.rewrite();
+	}
+
+	/** every default into the extension again */
+	rewrite(): void {
 		this.#names.forEach((_, id) => this.#writeDefault(id));
 	}
 

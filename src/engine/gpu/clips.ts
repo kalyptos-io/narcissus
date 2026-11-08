@@ -50,6 +50,11 @@ export class Clips {
 		if (this.#clips.delete(id)) this.#write();
 	}
 
+	/** the planes into the extension again */
+	rewrite(): void {
+		if (this.#clips.size) this.#write();
+	}
+
 	setOrigin(origin: readonly [number, number, number]): void {
 		this.#origin = origin;
 		if (this.#count) this.#write();

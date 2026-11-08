@@ -188,7 +188,7 @@ viewer.addEventListener(
 - `viewer.world` is the `World` of the last `ready`, and `null` before it and after an error. Until it is set, `controls.pose` is a placeholder at 0, 0, 0.
 - The engine, the controls and all you add to them live from `start` until the element leaves the web page, through changes of `src`. Put back, the element makes new ones and sends `start` again.
 - `engine.onProgress(fn)` calls `fn({ planned, missing, loading })` when one of them changes: `missing` of the `planned` splats in view are not loaded yet.
-- `engine.onLost(fn)` calls `fn(reason)` when the device is lost; the engine then stops.
+- When the device is lost, the engine recovers by itself on a new device, at the same camera, with its layers, masks, clips and plugins; the world's pages stream again. `engine.onLost(fn)` calls `fn(reason)` only when it cannot recover: no new device within 15 s, or three losses within a minute. Chrome gives a site no new device after its second loss until the page is reloaded or some time has passed. The engine then stops.
 - The `on` methods return a function that removes the listener.
 
 ## Cost

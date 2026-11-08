@@ -4,6 +4,7 @@ import { blend, createEngine, viewOf, type Engine, type Pose, type Stats } from 
 
 export interface Options {
 	budget: number;
+	budgetRange?: [number, number];
 	viewDistance: number;
 	sky: [number, number, number];
 }
@@ -25,9 +26,12 @@ const STALL_MS = 250;
 const canvas = document.querySelector('canvas')!;
 const samples: Sample[] = [];
 const arrivals: number[] = [];
+/** epoch ms from and to of each run of STALL_MS or more without a frame */
+const gaps: [number, number][] = [];
 let engine: Engine;
 let frames = 0;
 let sampled = 0;
+let framed = 0;
 
 const now = () => performance.timeOrigin + performance.now();
 
@@ -46,14 +50,20 @@ function sample() {
 
 /** resolves at the first idle view of start, with the gpu adapter's name */
 async function ready(options: Options, start: Pose) {
+	const { budget, budgetRange, viewDistance } = options;
 	engine = await createEngine(canvas, {
-		settings: { budget: options.budget, viewDistance: options.viewDistance },
+		settings: { budget, viewDistance, ...(budgetRange && { budgetRange }) },
 		sky: options.sky,
 		cache: 'none'
 	});
 	engine.resize(WIDTH, HEIGHT, 1);
 	engine.onLost((reason) => console.error(`device lost: ${reason}`));
-	engine.onFrame(() => frames++);
+	engine.onFrame(() => {
+		const time = now();
+		if (framed && time - framed >= STALL_MS) gaps.push([framed, time]);
+		framed = time;
+		frames++;
+	});
 	await engine.open(`${location.origin}/world/world.json`);
 	look(start);
 	sampled = now();
@@ -85,4 +95,6 @@ function run(route: Pose[], ms: number) {
 	return promise;
 }
 
-Object.assign(window, { bench: { ready, run, idle: () => engine.idle(), samples, arrivals } });
+Object.assign(window, {
+	bench: { ready, run, idle: () => engine.idle(), samples, arrivals, gaps }
+});

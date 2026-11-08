@@ -9,7 +9,7 @@ import {
 } from '../../format/index.ts';
 import { CLUSTER_WORDS, PAGE_WORDS } from './layout.ts';
 import { Pool } from './pool.ts';
-import { readBuffer, testDevice } from './test-device.ts';
+import { freshDevice, readBuffer, testDevice } from './test-device.ts';
 import { rect } from './test-mask.ts';
 
 const none = () => false;
@@ -385,6 +385,55 @@ describe('Pool', () => {
 		expect(await draw([])).toEqual([]);
 		expect(await draw([1])).toEqual([0, 1]);
 		pool.destroy();
+	});
+
+	it("restores on a new device with its pinned pages, tables, clips and masks, the world's gone", async () => {
+		const device = await testDevice();
+		const pool = new Pool(device, 4 * CLUSTER);
+		const layer = {
+			...page(300, 5),
+			attributes: [{ stream: 0, descriptor: 5, words: Uint32Array.of(42) }]
+		};
+		pool.setOrigin([100, 200, 0]);
+		pool.add(-1, layer, [0, 0], none, 2);
+		pool.add(1, page(10), [0, 0], none);
+		pool.tables.create(3).write(0, Uint32Array.of(7, 8, 9));
+		pool.clips.add([[0, 0, 1, -5]]);
+		pool.addMask(rect(-1e4, -1e4, 1e4, 1e4, { targets: new Set([2]), opacity: 0.5 }));
+		const drawn = [{ id: -1, factors: 0xffffffff }];
+		pool.upload(Infinity);
+		pool.draw(drawn);
+		const state = async (on: GPUDevice) => {
+			const list = (await read(on, pool.list)).u;
+			const clusters = (await read(on, pool.clusters)).u;
+			const w = list[0] * CLUSTER_WORDS;
+			const record = clusters[w + 1];
+			const pages = (await read(on, pool.pages)).u;
+			const geometry = (await read(on, pool.geometry)).u;
+			return {
+				listed: pool.listed,
+				masks: clusters[w + 11],
+				page: slice(pages, clusters[w] * PAGE_WORDS, PAGE_WORDS),
+				geometry: slice(geometry, record * GEOMETRY_WORDS, 300 * GEOMETRY_WORDS),
+				extension: (await read(on, pool.extension.buffer)).u
+			};
+		};
+		const before = await state(device);
+
+		const other = await freshDevice();
+		pool.restore(other, 8 * CLUSTER);
+		expect(pool.holds(1)).toBe(false);
+		expect(pool.has(-1)).toBe(false);
+		pool.upload(Infinity);
+		pool.draw(drawn);
+		const after = await state(other);
+		expect(after.listed).toBe(2);
+		expect(after.masks).toBe(1);
+		expect(after.page).toEqual(before.page);
+		expect(after.geometry).toEqual([...layer.geometry]);
+		expect([...after.extension]).toEqual([...before.extension.subarray(0, after.extension.length)]);
+		pool.destroy();
+		other.destroy();
 	});
 
 	it('writes a directory a page with attributes, frees it with the page, and replaces it', async () => {

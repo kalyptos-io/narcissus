@@ -12,22 +12,25 @@ let shared: Promise<GPUDevice> | undefined;
 
 /** one device for the whole test run, with the adapter's largest buffers */
 export function testDevice(): Promise<GPUDevice> {
-	shared ??= (async () => {
-		const adapter = await gpu.requestAdapter();
-		if (!adapter) throw new Error('No GPU adapter for the kernel tests.');
-		// float32-blendable lets a test raster into rgba32float
-		const features = (['timestamp-query', 'float32-blendable'] as const).filter((f) =>
-			adapter.features.has(f)
-		);
-		return adapter.requestDevice({
-			requiredFeatures: features,
-			requiredLimits: {
-				maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
-				maxBufferSize: adapter.limits.maxBufferSize
-			}
-		});
-	})();
+	shared ??= freshDevice();
 	return shared;
+}
+
+/** a device of its own, as a recovery takes one after a loss; the caller destroys it */
+export async function freshDevice(): Promise<GPUDevice> {
+	const adapter = await gpu.requestAdapter();
+	if (!adapter) throw new Error('No GPU adapter for the kernel tests.');
+	// float32-blendable lets a test raster into rgba32float
+	const features = (['timestamp-query', 'float32-blendable'] as const).filter((f) =>
+		adapter.features.has(f)
+	);
+	return adapter.requestDevice({
+		requiredFeatures: features,
+		requiredLimits: {
+			maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+			maxBufferSize: adapter.limits.maxBufferSize
+		}
+	});
 }
 
 /** size bytes of buffer from offset, copied out through a staging buffer */

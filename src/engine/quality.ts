@@ -1,16 +1,24 @@
 export const MIN_BUDGET = 500_000;
 export const MAX_PIXELS = 1920 * 1080;
 const SCALES = [1, 0.85];
-/** fps under which detail goes, and at which it may come back */
-const SLOW_FPS = 30;
+/** the frame rate held */
+const TARGET_FPS = 60;
+/** fps under which detail goes */
+const SLOW_FPS = 50;
+/** without gpu timings, fps at which detail may come back */
 const FAST_FPS = 55;
+/** share of a target frame the gpu and the cpu may take before detail comes back; past all of it, detail goes */
+const HEADROOM = 0.7;
 /** ms of slow frames before a step down, and of fast ones before a step up */
-const SLOW_MS = 2000;
-const FAST_MS = 5000;
-/** splats a step up adds */
-const STEP = 500_000;
-/** share of the budget the plan must take before it grows; a budget not taken would cost only once pages load */
+const SLOW_MS = 1000;
+const FAST_MS = 2000;
+/** a step up's factor */
+const GROWTH = 1.25;
+/** share of the budget loaded before it grows: before that, frame times miss the pages still to come */
 const TAKEN = 0.9;
+/** ms a step down keeps steps up below CEILING of the budget it left, so they do not swing back */
+const CEILING_MS = 30_000;
+const CEILING = 0.9;
 
 export function pixelRatio(width: number, height: number, ratio: number, scale: number): number {
 	return Math.min(ratio, Math.sqrt(MAX_PIXELS / Math.max(1, width * height))) * scale;
@@ -22,16 +30,18 @@ export function percentile(values: readonly number[], fraction: number): number 
 	return sorted[Math.ceil(sorted.length * fraction) - 1];
 }
 
-/** holds SLOW_FPS with the budget first, within range, then the render scale */
+/** holds about TARGET_FPS with the budget first, within range, then the render scale */
 export class Quality {
 	#scale = 0;
 	#budget: number;
 	#min: number;
 	#max: number;
-	#samples: { time: number; ms: number }[] = [];
+	#samples: { time: number; ms: number; work: number }[] = [];
 	#last = -Infinity;
 	#slow = 0;
 	#fast = 0;
+	#ceiling = Infinity;
+	#ceilingUntil = -Infinity;
 
 	/** budget alone stays fixed */
 	constructor(budget: number, [min, max]: readonly [number, number] = [budget, budget]) {
@@ -54,6 +64,14 @@ export class Quality {
 		this.#reset();
 	}
 
+	/** most splats a frame may draw from now on, below the range if need be; the budget follows */
+	cap(most: number): void {
+		this.#max = Math.max(1, Math.min(this.#max, Math.floor(most)));
+		this.#min = Math.min(this.#min, this.#max);
+		this.#budget = Math.min(this.#budget, this.#max);
+		this.#reset();
+	}
+
 	#reset(): void {
 		this.#samples = [];
 		this.#slow = 0;
@@ -61,8 +79,11 @@ export class Quality {
 		this.#last = -Infinity;
 	}
 
-	/** ms since the last frame; planned, the splats the plan draws; true when the scale or budget changed */
-	sample(ms: number, now: number, consecutive: boolean, planned: number): boolean {
+	/**
+	 * ms since the last frame; loaded, the splats of the plan loaded; work, the frame's gpu or cpu ms,
+	 * whichever is longer, NaN without gpu timings; true when the scale or budget changed
+	 */
+	sample(ms: number, now: number, consecutive: boolean, loaded: number, work = NaN): boolean {
 		if (
 			!consecutive ||
 			now - this.#last > Math.max(250, 2 * ms) ||
@@ -75,23 +96,37 @@ export class Quality {
 		}
 		const elapsed = Math.max(0, now - this.#last);
 		this.#last = now;
-		this.#samples.push({ time: now, ms });
+		this.#samples.push({ time: now, ms, work });
 		this.#samples = this.#samples.filter((s) => now - s.time <= Math.max(1000, 2 * ms));
 		if (now - this.#samples[0].time < 300) return false;
 		const mean = this.#samples.reduce((sum, s) => sum + s.ms, 0) / this.#samples.length;
-		this.#slow = mean > 1000 / SLOW_FPS ? this.#slow + elapsed : 0;
-		this.#fast = mean <= 1000 / FAST_FPS ? this.#fast + elapsed : 0;
+		const busy = this.#samples.reduce((sum, s) => sum + s.work, 0) / this.#samples.length;
+		const frame = 1000 / TARGET_FPS;
+		const slow = mean > 1000 / SLOW_FPS || busy > frame;
+		// the display's refresh bounds the interval, so only the work shows the room under it
+		const fast = Number.isNaN(busy) ? mean <= 1000 / FAST_FPS : !slow && busy <= HEADROOM * frame;
+		this.#slow = slow ? this.#slow + elapsed : 0;
+		this.#fast = fast ? this.#fast + elapsed : 0;
 		if (this.#slow >= SLOW_MS) {
-			// frame time follows the budget, so it shrinks in proportion, by a tenth at least
-			const fit = Math.floor(Math.min(0.9, 1000 / SLOW_FPS / mean) * this.#budget);
-			if (this.#budget > this.#min) this.#budget = Math.max(this.#min, fit);
-			else if (this.#scale < SCALES.length - 1) this.#scale++;
+			if (this.#budget > this.#min) {
+				// frame time follows the budget, so it shrinks in proportion: the interval to a target
+				// frame, the work to the middle of the band between headroom and a whole frame
+				const middle = ((1 + HEADROOM) / 2) * frame;
+				const ratio = Math.min(frame / mean, Number.isNaN(busy) ? 1 : middle / busy);
+				const fit = Math.floor(ratio * this.#budget);
+				this.#ceiling = this.#budget;
+				this.#ceilingUntil = now + CEILING_MS;
+				this.#budget = Math.max(this.#min, fit);
+			} else if (this.#scale < SCALES.length - 1) this.#scale++;
 			else return false;
 		} else if (this.#fast >= FAST_MS) {
 			if (this.#scale > 0) this.#scale--;
-			else if (this.#budget < this.#max && planned >= TAKEN * this.#budget) {
-				this.#budget = Math.min(this.#max, this.#budget + STEP);
-			} else return false;
+			else {
+				const ceiling = now < this.#ceilingUntil ? CEILING * this.#ceiling : Infinity;
+				const next = Math.floor(Math.min(this.#max, GROWTH * this.#budget, ceiling));
+				if (next <= this.#budget || loaded < TAKEN * this.#budget) return false;
+				this.#budget = next;
+			}
 		} else return false;
 		this.#reset();
 		return true;
