@@ -157,8 +157,6 @@ export async function createEngine(
 		gpu.device.destroy();
 		throw new NoWebGpu();
 	}
-	// persisted storage keeps the page cache out of the browser's eviction; best effort
-	if ((options.cache ?? 'opfs') === 'opfs') void navigator.storage?.persist().catch(() => false);
 	// only benches draw the synthetic world, so its generator stays out of the viewer's bundle
 	const { source = 'http' } = options;
 	let fetch: Fetch = http;

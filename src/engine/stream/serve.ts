@@ -73,13 +73,13 @@ export async function openCache({ cache, shard, shards }: Init): Promise<Cache> 
 	return (await opfsCache(bytes, shard)) ?? memoryCache(256 * MiB);
 }
 
-/** the opfs cap over all shards: min(4 GiB, half the quota) */
+/** the opfs cap over all shards: min(2 GiB, half the quota) */
 async function opfsBytes(): Promise<number> {
 	try {
 		const { quota } = await navigator.storage.estimate();
-		return Math.min(4096 * MiB, quota === undefined ? Infinity : quota / 2);
+		return Math.min(2048 * MiB, quota === undefined ? Infinity : quota / 2);
 	} catch {
-		return 4096 * MiB;
+		return 2048 * MiB;
 	}
 }
 
