@@ -5,25 +5,19 @@
 // tint (pack4x8unorm), outside; a run: its count of vertices, then their x y (f32)
 const MASK_WORDS: u32 = 11u;
 
-// what the masks over a splat leave of it: opacity times its own, colour * (1 - tint.a) + tint.rgb
-struct Effect {
-	tint: vec4f,
-	opacity: f32,
-}
-
 fn maskFloat(k: u32) -> f32 {
 	return bitcast<f32>(extension[k]);
 }
 
-// list entries: a record's first word, this bit set where the mask acts on every centre of the cluster
-const INSIDE: u32 = 0x80000000u;
+// list entries: a record's first word above this bit, set where the mask acts on every centre; low, as adreno misreads a top-bit flag
+const INSIDE: u32 = 1u;
 
 // the effect on p, floating-origin frame, of the cluster's masks in list order
 fn masked(cluster: Cluster, p: vec3f) -> Effect {
 	var effect = Effect(vec4f(0.0), 1.0);
 	for (var k = 0u; k < cluster.maskCount; k++) {
 		let entry = extension[cluster.maskList + k];
-		let m = entry & ~INSIDE;
+		let m = entry >> 1u;
 		if ((entry & INSIDE) == 0u && !acts(m, p)) {
 			continue;
 		}

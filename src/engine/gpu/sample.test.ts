@@ -342,7 +342,7 @@ fn reader(s: ptr<function, Splat>, u: array<vec4f, 1>) {
 		);
 		const both: Hooked[] = [hooked, { shade: clipped, slot: 1, streams: [] }];
 		const modules = [
-			shaded(projectSource, both, 'shade'),
+			shaded(projectSource, both, { masks: true, clips: true }),
 			// no attribute reads: the raster runs only sample hooks
 			shaded(rasterSource, both, 'sample')
 		];

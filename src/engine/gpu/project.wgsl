@@ -70,8 +70,8 @@ fn project(
 	for (var index = wid.y * groups.x + wid.x; index < visible; index += groups.x * groups.y) {
 		let cluster = clusters[atomicLoad(&work[WORK_LIST + index])];
 		let page = pages[cluster.page];
-		let lo = page.origin + cluster.boxMin;
-		let hi = page.origin + cluster.boxMax;
+		let lo = page.origin + vec3f(cluster.minX, cluster.minY, cluster.minZ);
+		let hi = page.origin + vec3f(cluster.maxX, cluster.maxY, cluster.maxZ);
 		// a cluster every plane keeps whole tests none of its splats
 		let across = clip_box(uniforms.clips, uniforms.clipCount, lo, hi, clip_reach(page)) != CLIP_IN;
 		let clips = select(0u, uniforms.clipCount, across);

@@ -68,7 +68,7 @@ export class Pick {
 			'read-only-storage'
 		]);
 		const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
-		this.#pipeline = new HookedPipeline(device, pipelineLayout, source, 'pick', 'gather');
+		this.#pipeline = new HookedPipeline(device, pool, pipelineLayout, source, 'pick', 'gather');
 		// picks in flight share these: the queue runs each pick's writes after the last one's pass
 		this.#probes = device.createBuffer({
 			label: 'pick probes',

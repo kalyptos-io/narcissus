@@ -28,8 +28,8 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
 	let slot = list[id.x];
 	let cluster = clusters[slot];
 	let page = pages[cluster.page];
-	let lo = page.origin + cluster.boxMin;
-	let hi = page.origin + cluster.boxMax;
+	let lo = page.origin + vec3f(cluster.minX, cluster.minY, cluster.minZ);
+	let hi = page.origin + vec3f(cluster.maxX, cluster.maxY, cluster.maxZ);
 	if (!inside(lo, hi) || clip_box(uniforms.clips, uniforms.clipCount, lo, hi, clip_reach(page)) == CLIP_OUT) {
 		return;
 	}

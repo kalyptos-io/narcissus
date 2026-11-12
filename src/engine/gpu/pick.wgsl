@@ -145,8 +145,9 @@ fn gather(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) t:
 		let cluster = clusters[work[WORK_LIST + index]];
 		let page = pages[cluster.page];
 		let pickable = (page.layer & PICKLESS) == 0u;
-		if (pickable && t < probes.count &&
-			under(page.origin + cluster.boxMin, page.origin + cluster.boxMax, t)) {
+		let lo = page.origin + vec3f(cluster.minX, cluster.minY, cluster.minZ);
+		let hi = page.origin + vec3f(cluster.maxX, cluster.maxY, cluster.maxZ);
+		if (pickable && t < probes.count && under(lo, hi, t)) {
 			atomicStore(&near, 1u);
 		}
 		workgroupBarrier();

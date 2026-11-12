@@ -24,47 +24,76 @@ export interface Hooked {
 	streams: readonly (number | null)[];
 }
 
-/** a compute pipeline over a pass's source and the shade hooks it runs, built lazily after a change */
+/** what a pass's splats go through besides the hooks */
+export interface Uses {
+	masks: boolean;
+	clips: boolean;
+}
+
+const WHOLE: Uses = { masks: true, clips: true };
+
+// masked() of a pass whose pool holds no mask
+const UNMASKED =
+	'fn masked(cluster: Cluster, p: vec3f) -> Effect {\n\treturn Effect(vec4f(0.0), 1.0);\n}';
+
+/**
+ * a compute pipeline over a pass's source, the shade hooks it runs and what the pool uses, each
+ * built lazily, at first use after a change of hooks
+ */
 export class HookedPipeline {
 	#device: GPUDevice;
+	#pool: Pool;
 	#layout: GPUPipelineLayout;
 	#source: string;
 	#label: string;
 	#entryPoint: string;
+	#hooks: readonly Hooked[] = [];
+	/** of the whole pass, to tell a change of hooks by */
 	#code: string;
-	#pipeline: GPUComputePipeline | undefined;
+	/** by what the pool uses: masks 1, clips 2 */
+	#pipelines: (GPUComputePipeline | undefined)[] = [];
 
 	constructor(
 		device: GPUDevice,
+		pool: Pool,
 		layout: GPUPipelineLayout,
 		source: string,
 		label: string,
 		entryPoint: string
 	) {
 		this.#device = device;
+		this.#pool = pool;
 		this.#layout = layout;
 		this.#source = source;
 		this.#label = label;
 		this.#entryPoint = entryPoint;
-		this.#code = shaded(source, [], 'shade');
+		this.#code = shaded(source, [], WHOLE);
 	}
 
 	hooks(hooks: readonly Hooked[]): void {
-		const code = shaded(this.#source, hooks, 'shade');
+		const code = shaded(this.#source, hooks, WHOLE);
 		if (code === this.#code) return;
 		this.#code = code;
-		this.#pipeline = undefined;
+		this.#hooks = hooks;
+		this.#pipelines = [];
 	}
 
+	// some mobile drivers lose the device on the whole pass, so each compiles only what is in use
 	get pipeline(): GPUComputePipeline {
-		return (this.#pipeline ??= this.#device.createComputePipeline({
-			label: this.#label,
-			layout: this.#layout,
-			compute: {
-				module: this.#device.createShaderModule({ label: this.#label, code: this.#code }),
-				entryPoint: this.#entryPoint
-			}
-		}));
+		const masks = this.#pool.masks.size > 0;
+		const clips = this.#pool.clips.count > 0;
+		return (this.#pipelines[Number(masks) + 2 * Number(clips)] ??=
+			this.#device.createComputePipeline({
+				label: this.#label,
+				layout: this.#layout,
+				compute: {
+					module: this.#device.createShaderModule({
+						label: this.#label,
+						code: shaded(this.#source, this.#hooks, { masks, clips })
+					}),
+					entryPoint: this.#entryPoint
+				}
+			}));
 	}
 }
 
@@ -91,7 +120,7 @@ export class Project {
 			'storage'
 		]);
 		const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
-		this.#pipeline = new HookedPipeline(device, pipelineLayout, source, 'project', 'project');
+		this.#pipeline = new HookedPipeline(device, pool, pipelineLayout, source, 'project', 'project');
 		this.#group = liveGroup(device, 'project', layout, () => [
 			buffers.uniforms,
 			buffers.plugins,
@@ -137,11 +166,14 @@ export class Project {
 /**
  * wgsl of the hook library, the attribute accessors and the hooks before a pass's source, a shade(s)
  * that runs them in order, each from its first slot, and a sample_dispatch(hook, c) that runs the
- * sample hook shade numbered so; a pass that runs only the sample hooks gets theirs alone, numbered
- * as shade() numbers them, with no shade() and no attribute reads
+ * sample hook shade numbered so; a pass that shades gets the masks only where it uses them, and an
+ * asks_record(clip) that takes a sample record only where a hook samples or a plane may cut; a pass
+ * that runs only the sample hooks gets theirs alone, numbered as shade() numbers them, with no
+ * shade() and no attribute reads
  */
-export function shaded(source: string, hooks: readonly Hooked[], runs: 'shade' | 'sample'): string {
-	const shades = runs === 'shade';
+export function shaded(source: string, hooks: readonly Hooked[], runs: Uses | 'sample'): string {
+	const shades = runs !== 'sample';
+	const asks = shades && (runs.clips || hooks.some(({ shade }) => shade.sample));
 	const included = shades ? hooks : hooks.filter(({ shade }) => shade.sample);
 	const args = ({ shade, slot }: Hooked) => {
 		const slots = Array.from({ length: shade.uniforms }, (_, k) => `plugins[${slot + k}]`);
@@ -165,12 +197,20 @@ export function shaded(source: string, hooks: readonly Hooked[], runs: 'shade' |
 		records,
 		coverage,
 		sample,
-		...(shades ? [attributes, masks, clip, splat, show] : []),
+		...(shades ? [attributes, runs.masks ? masks : UNMASKED, clip, splat, show] : []),
 		source,
 		...accessors(included, shades),
 		...included.map(({ shade }) => shade.wgsl),
 		...(shades
-			? ['fn shade(s: ptr<function, Splat>) {', '\tsample_hook = 0u;', ...calls, '}']
+			? [
+					'fn shade(s: ptr<function, Splat>) {',
+					'\tsample_hook = 0u;',
+					...calls,
+					'}',
+					'fn asks_record(clip: Clip) -> bool {',
+					`\treturn ${asks ? 'sample_hook != 0u || clip.count > 0u' : 'false'};`,
+					'}'
+				]
 			: []),
 		'fn sample_dispatch(hook: u32, c: Sample) -> Sampled {',
 		'\tswitch hook {',

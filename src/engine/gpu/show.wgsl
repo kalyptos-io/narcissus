@@ -1,10 +1,5 @@
 // the one step project and pick take a splat through, so a hook sees the same record in each
 
-// whether the splat shade() last ran on, crossing clip's planes, takes a sample record
-fn asks_record(clip: Clip) -> bool {
-	return sample_hook != 0u || clip.count > 0u;
-}
-
 // false where splat t of the cluster shows none of itself against clips of the frame's planes
 fn show(
 	cluster: Cluster,

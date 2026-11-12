@@ -11,8 +11,6 @@ const MASK_WORDS = 11;
 const FAR = 3e38;
 /** cells across past which a mask is tested by every box rather than filed by cell */
 const SPAN = 4;
-/** masks.wgsl's list entry bit for a mask that acts on every centre of the cluster */
-const INSIDE = 0x80000000;
 
 /** a mask as the pool holds it */
 export interface Spec {
@@ -163,7 +161,7 @@ export class Masks {
 		}
 		for (let k = 0; k < lists.length; k++) {
 			const entry = lists[k];
-			words[at + k] = (record.get(entry >> 1) ?? first) | (entry & 1 ? INSIDE : 0);
+			words[at + k] = ((record.get(entry >> 1) ?? first) << 1) | (entry & 1);
 		}
 		if (words.length) this.#extension.write(first, words);
 	}

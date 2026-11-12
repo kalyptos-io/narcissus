@@ -39,8 +39,8 @@ fn heights(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) t
 	let cluster = clusters[list[index]];
 	let page = pages[cluster.page];
 	let size = f32(area.cells);
-	let lo = page.origin.xy + cluster.boxMin.xy - area.corner;
-	let hi = page.origin.xy + cluster.boxMax.xy - area.corner;
+	let lo = page.origin.xy + vec2f(cluster.minX, cluster.minY) - area.corner;
+	let hi = page.origin.xy + vec2f(cluster.maxX, cluster.maxY) - area.corner;
 	if (any(hi < vec2f(0.0)) || any(lo >= vec2f(size))) {
 		return;
 	}

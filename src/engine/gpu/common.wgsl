@@ -88,11 +88,15 @@ struct Cluster {
 	// index in the page of its first splat
 	first: u32,
 	count: u32,
-	// extents relative to the page origin
-	boxMin: vec3f,
+	// extents relative to the page origin; scalars, as adreno misreads maskCount out of a copy that holds vec3f
+	minX: f32,
+	minY: f32,
+	minZ: f32,
 	// word in masks.wgsl's buffer of the list of masks that may hide some of its splats
 	maskList: u32,
-	boxMax: vec3f,
+	maxX: f32,
+	maxY: f32,
+	maxZ: f32,
 	maskCount: u32,
 }
 
@@ -119,6 +123,12 @@ struct Splat {
 	// its page-table slot and its index in the page, for attribute reads
 	page: u32,
 	row: u32,
+}
+
+// what the masks over a splat leave of it: opacity times its own, colour * (1 - tint.a) + tint.rgb
+struct Effect {
+	tint: vec4f,
+	opacity: f32,
 }
 
 // the byte of word at bit, 0 to 1
