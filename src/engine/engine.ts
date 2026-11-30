@@ -564,12 +564,16 @@ class GpuEngine implements Engine {
 
 	configure(settings: Partial<Settings>): void {
 		if (this.#destroyed) return;
-		const { budget, budgetRange } = this.#settings;
+		const { budget, budgetRange, targetFps } = this.#settings;
 		this.#settings = { ...this.#settings, ...settings };
 		const next = this.#settings;
 		const same = (a?: readonly number[], b?: readonly number[]) => a?.join() === b?.join();
 		// settings handed over unchanged keep the adapted budget
-		if (next.budget !== budget || !same(next.budgetRange, budgetRange)) {
+		if (
+			next.budget !== budget ||
+			!same(next.budgetRange, budgetRange) ||
+			next.targetFps !== targetFps
+		) {
 			this.#quality = this.#control();
 			this.#fit();
 		}
@@ -754,10 +758,10 @@ class GpuEngine implements Engine {
 
 	/** the frame rate controller for the settings, its budgets within what one frame can project here */
 	#control(): Quality {
-		const { budget, budgetRange = [budget, budget] } = this.#settings;
+		const { budget, budgetRange = [budget, budget], targetFps } = this.#settings;
 		const most = mostBudget(this.#gpu.device.limits);
 		const fit = (splats: number) => Math.max(1, Math.min(splats, most));
-		return new Quality(fit(budget), [fit(budgetRange[0]), fit(budgetRange[1])]);
+		return new Quality(fit(budget), [fit(budgetRange[0]), fit(budgetRange[1])], targetFps);
 	}
 
 	/** a loss of gpu's device while the engine draws on it starts a recovery */

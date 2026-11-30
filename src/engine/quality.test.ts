@@ -93,6 +93,21 @@ describe('quality', () => {
 		expect(q.budget).toBe(Math.floor(((0.85 * 1000) / 60 / 19) * 8_000_000));
 	});
 
+	it('lowers the budget in proportion to hold a 30 fps target once under 25', () => {
+		const q = new Quality(4_000_000, RANGE, 30);
+		frames(q, 50, 1.5);
+		expect(q.budget).toBe(2_666_666);
+	});
+
+	it('with gpu timings, holds at a 30 fps target a budget whose work a 60 fps target lowers', () => {
+		const phone = new Quality(4_000_000, RANGE, 30);
+		frames(phone, 33, 5, 0, undefined, 28);
+		expect(phone.budget).toBe(4_000_000);
+		const desk = new Quality(4_000_000, RANGE);
+		frames(desk, 33, 1.5, 0, undefined, 28);
+		expect(desk.budget).toBeLessThan(4_000_000);
+	});
+
 	it('holds steps up under a budget that was too slow, for a while', () => {
 		const q = new Quality(8_000_000, WIDE);
 		let now = frames(q, 25, 1.5);

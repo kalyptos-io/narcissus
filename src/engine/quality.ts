@@ -1,12 +1,12 @@
 export const MIN_BUDGET = 500_000;
 export const MAX_PIXELS = 1920 * 1080;
 const SCALES = [1, 0.85];
-/** the frame rate held */
+/** the frame rate held by default */
 const TARGET_FPS = 60;
-/** fps under which detail goes */
-const SLOW_FPS = 50;
-/** without gpu timings, fps at which detail may come back */
-const FAST_FPS = 55;
+/** share of the target frame rate under which detail goes */
+const SLOW = 5 / 6;
+/** without gpu timings, share of the target frame rate at which detail may come back */
+const FAST = 11 / 12;
 /** share of a target frame the gpu and the cpu may take before detail comes back; past all of it, detail goes */
 const HEADROOM = 0.7;
 /** ms of slow frames before a step down, and of fast ones before a step up */
@@ -30,12 +30,14 @@ export function percentile(values: readonly number[], fraction: number): number 
 	return sorted[Math.ceil(sorted.length * fraction) - 1];
 }
 
-/** holds about TARGET_FPS with the budget first, within range, then the render scale */
+/** holds about its target frame rate with the budget first, within range, then the render scale */
 export class Quality {
 	#scale = 0;
 	#budget: number;
 	#min: number;
 	#max: number;
+	/** ms of a frame at the target frame rate */
+	#frame: number;
 	#samples: { time: number; ms: number; work: number }[] = [];
 	#last = -Infinity;
 	#slow = 0;
@@ -43,8 +45,13 @@ export class Quality {
 	#ceiling = Infinity;
 	#ceilingUntil = -Infinity;
 
-	/** budget alone stays fixed */
-	constructor(budget: number, [min, max]: readonly [number, number] = [budget, budget]) {
+	/** budget alone stays fixed; fps, the frame rate held */
+	constructor(
+		budget: number,
+		[min, max]: readonly [number, number] = [budget, budget],
+		fps = TARGET_FPS
+	) {
+		this.#frame = 1000 / fps;
 		this.#min = min;
 		this.#max = Math.max(min, max);
 		this.#budget = Math.min(this.#max, Math.max(this.#min, budget));
@@ -101,10 +108,10 @@ export class Quality {
 		if (now - this.#samples[0].time < 300) return false;
 		const mean = this.#samples.reduce((sum, s) => sum + s.ms, 0) / this.#samples.length;
 		const busy = this.#samples.reduce((sum, s) => sum + s.work, 0) / this.#samples.length;
-		const frame = 1000 / TARGET_FPS;
-		const slow = mean > 1000 / SLOW_FPS || busy > frame;
+		const frame = this.#frame;
+		const slow = mean > frame / SLOW || busy > frame;
 		// the display's refresh bounds the interval, so only the work shows the room under it
-		const fast = Number.isNaN(busy) ? mean <= 1000 / FAST_FPS : !slow && busy <= HEADROOM * frame;
+		const fast = Number.isNaN(busy) ? mean <= frame / FAST : !slow && busy <= HEADROOM * frame;
 		this.#slow = slow ? this.#slow + elapsed : 0;
 		this.#fast = fast ? this.#fast + elapsed : 0;
 		if (this.#slow >= SLOW_MS) {

@@ -43,8 +43,10 @@ export interface Camera {
 export interface Settings {
 	/** splats the engine may draw per frame */
 	budget: number;
-	/** the budget adapts within it to hold about 60 fps, starting from budget; without it the budget stays */
+	/** the budget adapts within it to hold about targetFps, starting from budget; without it the budget stays */
 	budgetRange?: readonly [number, number];
+	/** the frame rate the budget, then the render scale, adapt to hold; 60 without it */
+	targetFps?: number;
 	/** metres; the far clip and the planner's reach */
 	viewDistance: number;
 }

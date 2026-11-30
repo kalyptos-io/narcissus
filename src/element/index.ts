@@ -12,7 +12,8 @@ import {
 const VIEW_DISTANCE = 4000;
 const BUDGET = 4_000_000;
 const BUDGET_RANGE = [MIN_BUDGET, 16_000_000] as const;
-const PHONE_BUDGET = 2_000_000;
+const PHONE_BUDGET_RANGE = [2_000_000, BUDGET] as const;
+const PHONE_FPS = 30;
 const SKY = [0.62, 0.72, 0.8] as const;
 
 const template = document.createElement('template');
@@ -149,9 +150,11 @@ export class NarcissusViewer extends HTMLElement {
 		};
 		const budget = number('budget');
 		const viewDistance = number('view-distance') ?? VIEW_DISTANCE;
-		if (budget !== null) return { budget, viewDistance };
-		if (mobile()) return { budget: PHONE_BUDGET, viewDistance };
-		return { budget: BUDGET, budgetRange: BUDGET_RANGE, viewDistance };
+		const phone = mobile();
+		const targetFps = phone ? PHONE_FPS : undefined;
+		if (budget !== null) return { budget, viewDistance, targetFps };
+		const budgetRange = phone ? PHONE_BUDGET_RANGE : BUDGET_RANGE;
+		return { budget: BUDGET, budgetRange, viewDistance, targetFps };
 	}
 
 	async #start(): Promise<void> {
