@@ -1,7 +1,7 @@
 // the engine: world, planner, stream, pool and renderer behind one small api
 
 import { CLUSTER, GEOMETRY_WORDS, directory, parseWorld, type World } from '../format/index.ts';
-import { PROJECTED_WORDS } from './gpu/layout.ts';
+import { PROJECTED_WORDS, slots } from './gpu/layout.ts';
 import { requestGpu, type Gpu } from './gpu/device.ts';
 import { Pool } from './gpu/pool.ts';
 import type { Found } from './gpu/pick.ts';
@@ -236,15 +236,15 @@ function mostBudget(
 	return Math.floor(capacities(Infinity, limits).frame / FRAME_SHARE);
 }
 
-/** pool splats for budget, pinned and extra to pin, within one buffer; null when the extra cannot fit */
+/** pool splats for budget, the reserved beside it and extra to pin, within one buffer; null when the extra cannot fit */
 export function poolRoom(
 	budget: number,
-	pinned: number,
+	reserved: number,
 	extra: number,
 	limits: Pick<GPUSupportedLimits, 'maxStorageBufferBindingSize' | 'maxBufferSize'>
 ): number | null {
 	const most = capacities(Infinity, limits).pool;
-	const room = capacities(budget, limits).pool + pinned + extra;
+	const room = capacities(budget, limits).pool + reserved + extra;
 	if (extra > 0 && room > most) return null;
 	return Math.min(room, most);
 }
@@ -324,6 +324,8 @@ class GpuEngine implements Engine {
 	#manifest = '';
 	#objects: Readonly<Record<string, string>> = {};
 	#tree: Tree | null = null;
+	/** pool slots of the open world's coarsest pages, which every plan keeps whatever the view */
+	#roots = 0;
 	/** made at the first open, kept across worlds with their caches */
 	#workers: Workers | null = null;
 	#loader: Loader | null = null;
@@ -472,6 +474,7 @@ class GpuEngine implements Engine {
 		// restream below resolves the hooks' streams in this world
 		this.#pool.attributes.open(world.attributes);
 		this.#tree = tree;
+		this.#roots = tree.roots.reduce((sum, page) => sum + slots(page.row.count), 0);
 		this.#loader = loader;
 		this.#plan = null;
 		this.#planner = new Planner();
@@ -480,8 +483,7 @@ class GpuEngine implements Engine {
 		this.#pool.clear();
 		this.#renderer.restream();
 		this.#feed = this.#feedFor(tree, loader);
-		this.#dirty = true;
-		this.requestFrame();
+		this.#rebudget();
 		return world;
 	}
 
@@ -745,6 +747,11 @@ class GpuEngine implements Engine {
 		return this.#quality.budget;
 	}
 
+	/** pool slots beside the budget's share: the layers' pinned pages and the world's roots */
+	get #reserved(): number {
+		return this.#layers.pinned + this.#roots;
+	}
+
 	/** the frame rate controller for the settings, its budgets within what one frame can project here */
 	#control(): Quality {
 		const { budget, budgetRange = [budget, budget] } = this.#settings;
@@ -806,7 +813,7 @@ class GpuEngine implements Engine {
 	#rebuild(gpu: Gpu): boolean {
 		const limits = gpu.device.limits;
 		this.#quality.cap(mostBudget(limits));
-		const room = poolRoom(this.#budget, this.#layers.pinned, 0, limits) ?? 0;
+		const room = poolRoom(this.#budget, this.#reserved, 0, limits) ?? 0;
 		if (room < this.#layers.pinned) return false;
 		const { frame } = capacities(this.#budget, limits);
 		if (gpu !== this.#gpu) {
@@ -841,7 +848,7 @@ class GpuEngine implements Engine {
 		// the rebuild sizes the buffers on the new device
 		if (this.#recovering) return true;
 		const limits = this.#gpu.device.limits;
-		const room = poolRoom(this.#budget, this.#layers.pinned, extra, limits);
+		const room = poolRoom(this.#budget, this.#reserved, extra, limits);
 		if (room === null) return false;
 		const { frame } = capacities(this.#budget, limits);
 		if (room > this.#pool.capacity || frame > this.#frameCapacity) this.#grow(room, frame);
@@ -854,7 +861,7 @@ class GpuEngine implements Engine {
 	#grow(capacity: number, frame: number): void {
 		const device = this.#gpu.device;
 		const held = Math.min(
-			(this.#pool.capacity - this.#layers.pinned) / POOL_SHARE,
+			(this.#pool.capacity - this.#reserved) / POOL_SHARE,
 			this.#frameCapacity / FRAME_SHARE
 		);
 		device.pushErrorScope('out-of-memory');
