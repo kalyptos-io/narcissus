@@ -1,5 +1,7 @@
 // the one step project and pick take a splat through, so a hook sees the same record in each
 
+var<private> arcUnshaded: bool;
+
 // false where splat t of the cluster shows none of itself against clips of the frame's planes
 fn show(
 	cluster: Cluster,
@@ -18,7 +20,9 @@ fn show(
 	if (!clip_splat(uniforms.clips, clips, *s, *g, turned, clip)) {
 		return false;
 	}
+	let before=(*s).colour;
 	shade(s);
+	arcUnshaded=all(before==(*s).colour);
 	if (!drawn(*s, *g, turned, d)) {
 		return false;
 	}

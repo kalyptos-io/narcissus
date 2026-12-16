@@ -249,3 +249,27 @@ A value of a fixed stream is `components` scalars of its `type`, back to back. A
 ## Delivery
 
 A reader makes whole-file GETs and single-range GETs (`Range: bytes=a-b`).
+
+## Arc Fast
+
+A leaf can declare two optional records streams, `guldmund.arc` and
+`guldmund.arcPalette`, both unavailable at coarse levels. A reader without
+surface support draws the graded base pack. Each chunk has one record at
+row zero describing its page in final pack order. The shared palette appears
+on the first level-zero page. The attribute trailer binds both to the pack.
+
+An ARC1 record starts with the four bytes `ARC1`, the u32 page count and
+three f32 values for the quantization step, frequency penalty and fine
+step ratio. Seven byte planes follow, one byte per row. They hold surface
+axis and gain, lattice correction and resolution, three palette indices,
+window number and nonzero count. Then come the nonzero 12 by 12 DCT
+indices in row order, followed by their signed byte amplitudes. Axis 3
+uses the base splat alone. The stream worker reconstructs luminance and
+links adjacent coplanar sheets within the page.
+
+A PAL1 record starts with `PAL1`, followed by one or more windows of 8450
+f32 values each. A window holds its east and north offsets in the unit,
+two directional codebooks with 256 entries of 12 coefficients each, and
+256 viewing envelopes of nine coefficients each. Arc v1 uses a baked
+black point of 0.25 and saturation of 1.10. Only the linear part of this
+grade applies to the residuals.

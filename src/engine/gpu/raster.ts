@@ -1,6 +1,7 @@
 import { WORK } from './layout.ts';
 import { liveGroup, type FrameBuffers } from './buffers.ts';
-import source from './raster.wgsl?raw';
+import ordinary from './raster.wgsl?raw';
+import arc from './arc.wgsl?raw';
 import type { Pool } from './pool.ts';
 import { shaded, type Hooked } from './project.ts';
 import type { Sort } from './sort.ts';
@@ -14,7 +15,9 @@ export const DEPTH_FORMAT: GPUTextureFormat = 'depth16unorm';
 export const OVER: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
 
 /** sorted splats as instanced quads, premultiplied, back to front, the sampled through their hooks */
+const source = ordinary + '\n' + arc;
 export class Raster {
+	#pool: Pool;
 	#device: GPUDevice;
 	#format: GPUTextureFormat;
 	#buffers: FrameBuffers;
@@ -38,6 +41,7 @@ export class Raster {
 		format: GPUTextureFormat
 	) {
 		this.#device = device;
+		this.#pool = pool;
 		this.#format = format;
 		this.#buffers = buffers;
 		this.#sort = sort;
@@ -61,7 +65,7 @@ export class Raster {
 			[VERTEX, 'read-only-storage'],
 			[VERTEX, 'uniform'],
 			[FRAGMENT, 'uniform'],
-			[FRAGMENT, 'read-only-storage'],
+			[VERTEX | FRAGMENT, 'read-only-storage'],
 			[FRAGMENT, 'storage']
 		];
 		const layout = device.createBindGroupLayout({
@@ -122,7 +126,7 @@ export class Raster {
 				: undefined,
 			timestampWrites: timestamps
 		});
-		const name = `${sampled ? 'Sampled' : ''}${depth ? 'Depth' : 'Colour'}`;
+		const name = `${this.#pool.attributes.arc ? 'Surface' : sampled ? 'Sampled' : ''}${depth ? 'Depth' : 'Colour'}`;
 		let pipeline = this.#pipelines.get(name);
 		if (!pipeline) this.#pipelines.set(name, (pipeline = this.#pipeline(name)));
 		pass.setPipeline(pipeline);
@@ -151,7 +155,11 @@ export class Raster {
 			vertex: { module, entryPoint: `vs${name}` },
 			fragment: {
 				module,
-				entryPoint: name.startsWith('Sampled') ? 'fsSampled' : 'fs',
+				entryPoint: name.startsWith('Surface')
+					? 'fsSurface'
+					: name.startsWith('Sampled')
+						? 'fsSampled'
+						: 'fs',
 				targets: [{ format: this.#format, blend: { color: OVER, alpha: OVER } }]
 			},
 			primitive: { topology: 'triangle-strip' },

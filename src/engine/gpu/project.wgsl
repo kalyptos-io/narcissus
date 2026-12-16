@@ -56,7 +56,15 @@ fn projected_of(
 		vec2u(pack2x16float(d.axis * d.major), pack2x16float(vec2f(-d.axis.y, d.axis.x) * d.minor)),
 		vec2u(pack2x16float(s.colour.rg), pack2x16float(vec2f(s.colour.b, s.opacity)))
 	);
-	let span = clamp(log(d.depth / uniforms.near) / log(uniforms.far / uniforms.near), 0.0, 1.0);
+	let arc = pages[cluster.page].arc;
+ if(arc!=0u && *wants==RECORD_NONE && cluster.maskCount==0u && arcUnshaded){
+   let id=arc+10u*(cluster.first+t);
+   if((extension[id]&3u)!=3u){
+     (*dest).colour=vec2u(id|0x80000000u,pack2x16float(vec2f(d.depth,s.opacity)));
+   }
+ }
+ let distanceKey=select(d.depth,length(s.position-uniforms.camera),uniforms.radialSort!=0u);
+ let span = clamp(log(distanceKey / uniforms.near) / log(uniforms.far / uniforms.near), 0.0, 1.0);
 	*key = u32((1.0 - span) * f32((1u << KEY_BITS) - 1u));
 	return true;
 }

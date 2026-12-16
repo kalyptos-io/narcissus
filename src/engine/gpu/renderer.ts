@@ -54,7 +54,8 @@ const U = {
 	records: 86,
 	recordCount: 87,
 	clips: 88,
-	clipCount: 89
+	clipCount: 89,
+	radialSort: 90
 };
 
 type TargetName = 'colour' | 'depth' | 'ping' | 'pong';
@@ -368,6 +369,7 @@ export class Renderer {
 		u[U.near] = frame.near;
 		u[U.far] = frame.far;
 		u[U.lowPass] = LOW_PASS;
+		this.#uniformWords[U.radialSort] = Number(this.#pool.attributes.arc);
 		this.#uniformWords[U.clusters] = this.#pool.listed;
 		const { extension, tables, clips } = this.#pool;
 		// a hook or a clip asks for records only from the rows of drawn clusters

@@ -1,5 +1,7 @@
 // what a stream worker does, as plain functions over the ports
 
+import { ARC_ID, BOOK_ID, develop } from './arc.ts';
+import { readRecords } from '../../format/index.ts';
 import { reason, type Cache, type Fetch } from '../../ports.ts';
 import {
 	atrTrailer,
@@ -134,9 +136,26 @@ export async function* loadBatch(
 			console.warn(`${fault}; its rows take the default`);
 			return false;
 		});
-		if (own?.length) page.attributes = own.map(({ attribute }) => attribute);
+		if (own?.length) {
+			const detail = own.find((item) => item.arc)?.arc;
+			page.attributes = own.flatMap((item) => (item.attribute ? [item.attribute] : []));
+			if (detail) {
+				try {
+					page.attributes.push(develop(page, detail.payload, detail.palette));
+				} catch (error) {
+					console.warn('Arc page fell back to base colour', reason(error));
+				}
+			}
+		}
 		yield { id: job.id, page };
 	}
+}
+
+interface Loaded {
+	rows: number;
+	required: boolean;
+	attribute?: PageAttribute;
+	arc?: { payload: Uint8Array; palette: Uint8Array };
 }
 
 /** by blob offset, the chunks of the batch's pages of the declared streams, as the gpu reads them */
@@ -147,7 +166,7 @@ async function pageAttributes(
 	streams: readonly Wanted[],
 	atrs: Map<string, Promise<Atr>>,
 	signal?: AbortSignal
-): Promise<Map<number, { rows: number; required: boolean; attribute: PageAttribute }[]>> {
+): Promise<Map<number, Loaded[]>> {
 	const atr = await keep(atrs, file.path, () => atrTables(sources, file));
 	const pack = parseUnitPath(batch.pack)?.hash;
 	if (atr.pack !== pack) throw new Error(`${file.path} describes pack ${atr.pack}, not ${pack}`);
@@ -156,14 +175,35 @@ async function pageAttributes(
 	const wanted = atr.chunks.filter(
 		(chunk) => offsets.has(chunk.offset) && byName.has(atr.streams[chunk.stream])
 	);
+	const shared = atr.chunks.find((c) => byName.get(atr.streams[c.stream])?.id === BOOK_ID);
+	if (
+		shared &&
+		wanted.some((c) => byName.get(atr.streams[c.stream])?.id === ARC_ID) &&
+		!wanted.includes(shared)
+	)
+		wanted.push(shared);
 	const deflated = await chunkBodies(sources, file.path, wanted, signal);
 	const bodies = await Promise.all(deflated.map((body) => inflate(body)));
-	const pages = new Map<number, { rows: number; required: boolean; attribute: PageAttribute }[]>();
+	const pages = new Map<number, Loaded[]>();
+	let palette: Uint8Array | undefined;
 	for (const [k, chunk] of wanted.entries()) {
 		const { id, required, attribute } = byName.get(atr.streams[chunk.stream])!;
-		const words = chunkWords(bodies[k], chunk, attribute);
+		if (id === BOOK_ID) continue;
 		const list = pages.get(chunk.offset) ?? [];
-		list.push({ rows: chunk.rows, required, attribute: { stream: id, ...words } });
+		if (id === ARC_ID) {
+			if (!shared) continue;
+			try {
+				palette ??= readRecords(bodies[wanted.indexOf(shared)], shared, attribute)[0];
+				const payload = readRecords(bodies[k], chunk, attribute)[0];
+				list.push({ rows: chunk.rows, required, arc: { payload, palette } });
+			} catch (error) {
+				console.warn('Arc chunk fell back to base colour', reason(error));
+				continue;
+			}
+		} else {
+			const words = chunkWords(bodies[k], chunk, attribute);
+			list.push({ rows: chunk.rows, required, attribute: { stream: id, ...words } });
+		}
 		pages.set(chunk.offset, list);
 	}
 	return pages;

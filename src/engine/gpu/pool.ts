@@ -9,6 +9,7 @@ import {
 	type DecodedPage,
 	type PageAttribute
 } from '../../format/index.ts';
+import { ARC_ID } from '../stream/arc.ts';
 import { AttributeRegistry } from '../stream/attributes.ts';
 import { Clips } from './clips.ts';
 import { Extension } from './extension.ts';
@@ -634,14 +635,27 @@ export class Pool {
 	/** an uploaded entry's streams into the extension, behind a directory a stream id; returns its words */
 	#writeDirectory(entry: Entry, attributes: readonly PageAttribute[]): number {
 		const word = entry.table * PAGE_WORDS + ATTRIBUTES;
-		this.#tableDirty.mark(word, word + 1);
-		if (!attributes.length) {
+		this.#tableDirty.mark(word, word + 2);
+		this.#table[word + 1] = 0;
+		let arc = attributes.find((a) => a.stream === ARC_ID);
+		if (arc) {
+			attributes = attributes.filter((a) => a.stream !== ARC_ID);
+			if (
+				!this.extension.fits(
+					arc.words.length + attributes.reduce((n, a) => n + a.words.length, 128)
+				)
+			)
+				arc = undefined;
+		}
+		if (!attributes.length && !arc) {
 			entry.directory = this.#table[word] = ATTRIBUTE_NONE;
 			return 0;
 		}
-		const streams = Math.max(...attributes.map((a) => a.stream)) + 1;
+		const streams = Math.max(-1, ...attributes.map((a) => a.stream)) + 1;
 		const head = 1 + 2 * streams;
-		const words = new Uint32Array(head + attributes.reduce((sum, a) => sum + a.words.length, 0));
+		const words = new Uint32Array(
+			head + (arc?.words.length ?? 0) + attributes.reduce((sum, a) => sum + a.words.length, 0)
+		);
 		const at = this.extension.alloc(words.length);
 		words[0] = streams;
 		let next = head;
@@ -650,6 +664,10 @@ export class Pool {
 			words[2 + 2 * stream] = descriptor;
 			words.set(values, next);
 			next += values.length;
+		}
+		if (arc) {
+			this.#table[word + 1] = at + next;
+			words.set(arc.words, next);
 		}
 		this.extension.write(at, words);
 		entry.directory = this.#table[word] = at;

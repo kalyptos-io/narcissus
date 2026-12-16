@@ -39,6 +39,7 @@ struct FrameUniforms {
 	recordCount: u32,
 	clips: u32,
 	clipCount: u32,
+	radialSort:u32,
 }
 
 // one resident page; dc and sh ranges are after the colour correction
@@ -62,6 +63,7 @@ struct Page {
 	sh8: f32,
 	// extension word of the page's attribute directory (attributes.wgsl), ATTRIBUTE_NONE for none
 	attributes: u32,
+	arc:u32,
 	// cos and sin of the layer's heading, (1, 0) for the world
 	@align(16) turn: vec2f,
 }

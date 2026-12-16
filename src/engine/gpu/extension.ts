@@ -29,6 +29,10 @@ export class Extension {
 	}
 
 	/** word offset of a block of words, at least one, in the static region */
+	fits(words: number): boolean {
+		const limit = this.#device.limits.maxStorageBufferBindingSize / 4;
+		return this.#free.some((b) => b.words >= words) || this.#top + words <= limit * 0.8;
+	}
 	alloc(words: number): number {
 		words = Math.max(1, Math.ceil(words));
 		const k = this.#free.findIndex((block) => block.words >= words);

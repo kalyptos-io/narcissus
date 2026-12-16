@@ -1,6 +1,7 @@
 // the attribute streams installed hooks read: an engine id each, its default in the extension, and
 // what the stream workers fetch with each page
 
+import { ARC, BOOK, ARC_ID, BOOK_ID } from './arc.ts';
 import type { Attribute } from '../../format/index.ts';
 import type { Extension } from '../gpu/extension.ts';
 import { ATTRIBUTE_STREAMS } from '../gpu/layout.ts';
@@ -99,7 +100,17 @@ export class AttributeRegistry {
 			const attribute = this.#attribute(id);
 			if (attribute) wanted.push({ id, name: this.#names[id], required, attribute });
 		}
+		if (this.arc) {
+			for (const [name, id] of [
+				[ARC, ARC_ID],
+				[BOOK, BOOK_ID]
+			] as const)
+				wanted.push({ id, name, required: false, attribute: this.#declared[name] });
+		}
 		return wanted;
+	}
+	get arc(): boolean {
+		return this.#declared[ARC]?.type === 'records' && this.#declared[BOOK]?.type === 'records';
 	}
 
 	/**
